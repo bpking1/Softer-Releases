@@ -19,6 +19,10 @@ jobs:
       - name: Verify and publish
         env:
           GH_TOKEN: ${{ github.token }}
+          VERIFY_KEY: |
+            -----BEGIN PUBLIC KEY-----
+            MCowBQYDK2VwAyEAkNTY/UYzU/75v8FNiar5ff+QC14t+o0HfRf+M0JIJe0=
+            -----END PUBLIC KEY-----
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#publish/}"
@@ -27,9 +31,17 @@ jobs:
           sha256sum --check SHA256SUMS.txt
           test "$(unzip -Z1 "$file")" = Softer.exe
           unzip -tq "$file"
-          gh release create "$version" "$file" SHA256SUMS.txt --target main \
+          size=$(stat -c %s "$file")
+          hash=$(sha256sum "$file" | cut -d' ' -f1)
+          jq -e --arg v "$version" --argjson n "$size" --arg h "$hash" \
+            '.version == $v and .size == $n and .sha256 == $h' latest.json
+          printf '%s %s %s' "$version" "$size" "$hash" > "$RUNNER_TEMP/payload"
+          jq -er .signature latest.json | base64 -d > "$RUNNER_TEMP/signature"
+          openssl pkeyutl -verify -rawin -pubin -inkey <(printf '%s' "$VERIFY_KEY") \
+            -in "$RUNNER_TEMP/payload" -sigfile "$RUNNER_TEMP/signature"
+          gh release create "$version" "$file" SHA256SUMS.txt latest.json --target main \
             --title "Softer $version" \
-            --notes 'Windows x64 · 解压后运行 Softer.exe。升级时先从托盘退出，再替换 Softer.exe，保留 data 目录。'
+            --notes 'Windows x64 · 从 v2.2.0 起支持签名校验和自动更新。旧版请先退出 Softer，解压后只替换 Softer.exe，保留 data 目录。'
       - name: Remove temporary delivery branch
         if: always()
         env:
