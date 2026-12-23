@@ -1,0 +1,41 @@
+name: Publish Windows package
+on:
+  push:
+    branches: ['publish/v*']
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#publish/}"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          file=Softer-Windows-x64.zip
+          sha256sum --check SHA256SUMS.txt
+          test "$(unzip -Z1 "$file")" = Softer.exe
+          unzip -tq "$file"
+          if ! gh release view "$version" >/dev/null 2>&1; then
+            gh release create "$version" "$file" SHA256SUMS.txt --target main \
+              --title "Softer $version" --notes-file RELEASE.md
+          fi
+          latest="$(gh release view --json tagName --jq .tagName)"
+          test "$latest" = "$version"
+          git fetch origin main
+          git switch -C main FETCH_HEAD
+          echo "$version" > latest.txt
+          git add latest.txt
+          if ! git diff --cached --quiet; then
+            git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Release $version"
+            git push origin main
+          fi
+          git push origin --delete "$GITHUB_REF_NAME"
